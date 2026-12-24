@@ -11,6 +11,7 @@
 // The Journal of Chemical Physics 71, 614 (1979), https://doi.org/10.1063/1.438414
 
 
+#include <cmath>
 #include <tuple>
 #include <limits>
 
@@ -29,7 +30,8 @@ namespace Scattering
 		// the constant is 2 m / hbar^2, where m is the reduced mass
 		inline double operator()(unsigned int l, double E, double position) const
 		{
-			const double effectivePotential = m_pot.getConstant() * m_pot(position) + l * (l + 1.) / (position * position);
+			const double centrifugal = l == 0 ? 0. : l * (l + 1.) / (position * position);
+			const double effectivePotential = m_pot.getConstant() * m_pot(position) + centrifugal;
 
 			return  effectivePotential - m_pot.getConstant() * E;
 		}
@@ -48,23 +50,26 @@ namespace Scattering
 			const double h = nextPoint - startPoint;
 			const double h2 = h * h;
 
-			double wprev = startValue;
-			double w = nextValue;
-
+			// The caller supplies u at both points. Transform both seeds to w.
+			const double w0 = startValue == 0. ? 0. : (1. - h2 / 12. * function(l, E, startPoint)) * startValue;
 			double position = nextPoint;
 			double funcVal = function(l, E, position);
-			double solution = (1 - h2 / 12. * funcVal) * nextValue;
+			double solution = nextValue;
+			double w = (1. - h2 / 12. * funcVal) * solution;
+			double dw = w - w0;
 
-
-			for (unsigned int i = 0; i < steps; ++i)
+			// Both samples belong to one sweep. Carry the first difference across them.
+			const auto advance = [&]()
 			{
-				const double wnext = 2. * w - wprev + h2 * solution * funcVal;
+				dw += h2 * solution * funcVal;
+				w += dw;
 				position += h;
-				wprev = w;
-				w = wnext;
 				funcVal = function(l, E, position);
 				solution = getU(w, funcVal, h2);
-			}
+			};
+
+			for (unsigned int i = 0; i < steps; ++i)
+				advance();
 
 			const double oldpos = position;
 			const double oldsol = solution;
@@ -72,12 +77,7 @@ namespace Scattering
 			const double newLimit = oldpos + delta;
 			do
 			{
-				const double wnext = 2. * w - wprev + h2 * solution * funcVal;
-				position += h;
-				wprev = w;
-				w = wnext;
-				funcVal = function(l, E, position);
-				solution = getU(w, funcVal, h2);
+				advance();
 			} while (position < newLimit);
 
 			return std::tuple<double, double, double, double>(oldpos, oldsol, position, solution);

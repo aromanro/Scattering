@@ -10,6 +10,7 @@ Scattering/x64/Debug/Scattering.tlog/unsuccessfulbuild
 *.obj
 *.tlog
 *.txt
+!/tests/CMakeLists.txt
 *.pdb
 *.exe
 *.lastcodeanalysissucceeded
