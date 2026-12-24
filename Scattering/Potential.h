@@ -13,6 +13,14 @@
 namespace Scattering
 {
 
+	namespace AtomicUnits
+	{
+		// 2022 CODATA, https://physics.nist.gov/cuu/Constants/Table/allascii.txt
+		inline constexpr double meVPerHartree = 1000. * 27.211386245981;
+		inline constexpr double angstromsPerBohr = 0.529177210544;
+		inline constexpr double electronMassInDaltons = 5.485799090441E-4;
+	}
+
 	class Potential
 	{
 	public:
@@ -42,14 +50,14 @@ namespace Scattering
 		LennardJonesPotential(double epsilon = 5.9, double rho = 3.57, double m1 = 1., double m2 = 84.) : m_epsilon(epsilon), m_rho(rho)
 		{
 			// use atomic units so hbar is 1
-			m_epsilon /= 1000. * 27.211385; //meV converted to Hartrees
-			m_rho /= 0.52917721092; // Angstroms converted to Bohrs
+			m_epsilon /= AtomicUnits::meVPerHartree;
+			m_rho /= AtomicUnits::angstromsPerBohr;
 
 			// I think the chart in the book uses 1 for this, if a Hydrogen atom and a heavy one are involved it's a good approximation
 			const double reducedMass = m1 * m2 / (m1 + m2);
 
 			// this is 1 / (hbar^2 / (2m)) = 2 m / hbar^2
-			Constant = 2. * reducedMass * 1822.888486192; // also convert the mass to have the electron mass as unit
+			Constant = 2. * reducedMass / AtomicUnits::electronMassInDaltons;
 		}
 
 

@@ -46,8 +46,7 @@ namespace Scattering
 			//return atan((K * SpecialFunctions::Bessel::j(l, k * r1) - SpecialFunctions::Bessel::j(l, k * r2)) / (K * SpecialFunctions::Bessel::n(l, k * r1) - SpecialFunctions::Bessel::n(l, k * r2)));
 
 			
-			// this also has another change needed compared with what's described in the book: instead of using Wavelength / 8 (see the commented code in the call for SolveSchrodinger), h is passed
-			// so r2 - r1 = h
+			// The two samples are adjacent grid nodes, with r2 at the outer radius.
 
 			// the -1 / r2 below comes from u = r R
 			// R'/R is needed. If you substitute R = u/r the -1 / r comes out nicely.
@@ -76,6 +75,7 @@ namespace Scattering
 		static std::vector<std::pair<double, double>> Compute(const Options& options)
 		{
 			std::vector<std::pair<double, double>> results;
+			if (options.nrIntegrationSteps < 2 || options.nrPoints < 1) return results;
 			results.reserve(options.nrPoints + 1ULL);
 
 
@@ -87,10 +87,9 @@ namespace Scattering
 
 			const double maxr = 5. * rho;
 			const double startR = 0.7 * rho;
-			const double h = (maxr - startR) / options.nrIntegrationSteps; // 100 steps already give 'good' results (for the example in the book), use one order better
+			const auto steps = static_cast<unsigned int>(options.nrIntegrationSteps);
+			const double h = (maxr - startR) / steps;
 			const double h2 = h * h;
-
-			const unsigned int steps = static_cast<unsigned int>(ceil((maxr - startR) / h));
 
 			Numerov numerov(potential);
 
@@ -98,7 +97,8 @@ namespace Scattering
 
 			const double energyMax = potential.getEpsilon();
 			const double energyStart = energyMax / 20.;
-			const double energyStep = (energyMax - energyStart) / options.nrPoints;
+			const auto energyIntervals = static_cast<unsigned int>(options.nrPoints);
+			const double energyStep = (energyMax - energyStart) / energyIntervals;
 
 #ifdef USE_BETTER_BESSEL
 			const unsigned int llim = 11;
@@ -106,8 +106,10 @@ namespace Scattering
 			const unsigned int llim = 8;
 #endif
 
-			for (double E = energyStart; E <= energyMax; E += energyStep)
+			// Include both endpoints without accumulating rounding error in E.
+			for (unsigned int i = 0; i <= energyIntervals; ++i)
 			{
+				const double E = i == energyIntervals ? energyMax : energyStart + i * energyStep;
 				double crossSection = 0;
 
 				for (unsigned int l = 0; l <= llim; ++l)
@@ -125,18 +127,15 @@ namespace Scattering
 					const double nextVal = ((2. + 5. * h2f / 6.) * (1. - h2fminus / 6.) * startVal + 2 * h * deriv * (1. - h2fminus / 12.)) /
 						((1. - h2fplus / 12.) * (1. - h2fminus / 6.) + (1. - h2fminus / 12.) * (1. - h2fplus / 6.));
 
-					double r1;
-					double u1;
-					double r2;
-					double u2;
-					// the 'Wavelength' commented code is needed in case of using 2.9a formula in PhaseShift
-					std::tie(r1, u1, r2, u2) = numerov.SolveSchrodinger(startR, startVal, startR + h, nextVal, l, E, steps, h /*Wavelength(E, potential.getConstant()) / 8.*/); // half of wavelength does not seem to be sufficiently small, a quarter is already good
+					// The second seed is already at index 1. Use nodes N-1 and N
+					// for the logarithmic derivative at maxr.
+					const auto [r1, u1, r2, u2] = numerov.SolveAtBoundary(startR, maxr, steps, startVal, nextVal, l, E);
 
 					crossSection += PartialCrossSection(E, r1, r2, u1, u2, l, potential.getConstant());
 				}
 
-				// convert in units as in the book: meV and rho^2, a Hartree is 27.21138602 eV
-				results.emplace_back(std::make_pair(E * 27211.386, crossSection / rho2));
+				// Express the energy on the original meV scale and the cross section in units of rho^2.
+				results.emplace_back(E * AtomicUnits::meVPerHartree, crossSection / rho2);
 			}
 
 			return results;

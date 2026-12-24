@@ -12,6 +12,8 @@
 
 
 #include <cmath>
+#include <cstdint>
+#include <stdexcept>
 #include <tuple>
 #include <limits>
 
@@ -42,50 +44,88 @@ namespace Scattering
 
 	class Numerov
 	{
+		using Samples = std::tuple<double, double, double, double>;
+
 	public:
 		explicit Numerov(const Potential& pot) : function(pot) {}
 
-		inline std::tuple<double, double, double, double> SolveSchrodinger(double startPoint, double startValue, double nextPoint, double nextValue, unsigned int l, double E, unsigned int steps, double delta) const
+		// Take the two adjacent samples needed for the backward derivative at endPoint.
+		inline Samples SolveAtBoundary(double startPoint, double endPoint, unsigned int intervals,
+			double startValue, double nextValue, unsigned int l, double E) const
+		{
+			if (intervals < 2 || !(endPoint > startPoint))
+				throw std::invalid_argument("Scattering needs at least two radial intervals.");
+
+			const double h = (endPoint - startPoint) / intervals;
+			return integrate({startPoint, h, intervals - 1, intervals, endPoint}, startValue, nextValue, l, E);
+		}
+
+		// The first sample is 'steps' advances beyond the second seed. For
+		// general two-point matching, advance at least delta to the next sample.
+		inline Samples SolveSchrodinger(double startPoint, double startValue, double nextPoint, double nextValue,
+			unsigned int l, double E, unsigned int steps, double delta) const
 		{
 			const double h = nextPoint - startPoint;
-			const double h2 = h * h;
+			if (!(h > 0.) || !std::isfinite(h) || !std::isfinite(delta))
+				throw std::invalid_argument("Invalid Numerov sample spacing.");
 
-			// The caller supplies u at both points. Transform both seeds to w.
-			const double w0 = startValue == 0. ? 0. : (1. - h2 / 12. * function(l, E, startPoint)) * startValue;
-			double position = nextPoint;
-			double funcVal = function(l, E, position);
-			double solution = nextValue;
-			double w = (1. - h2 / 12. * funcVal) * solution;
-			double dw = w - w0;
+			// Subtracting the seed radii can make an exact multiple of h look
+			// slightly too long. Allow for that uncertainty before rounding up.
+			const double ratio = delta / h;
+			const double nearest = std::round(ratio);
+			const double error = std::numeric_limits<double>::epsilon() *
+				(std::abs(startPoint) + std::abs(nextPoint) + h);
+			const double gap = std::abs(delta - nearest * h) <= nearest * error ? nearest : std::ceil(ratio);
+			if (gap > std::numeric_limits<unsigned int>::max())
+				throw std::out_of_range("Numerov sample spacing is too large.");
 
-			// Both samples belong to one sweep. Carry the first difference across them.
-			const auto advance = [&]()
-			{
-				dw += h2 * solution * funcVal;
-				w += dw;
-				position += h;
-				funcVal = function(l, E, position);
-				solution = getU(w, funcVal, h2);
-			};
-
-			for (unsigned int i = 0; i < steps; ++i)
-				advance();
-
-			const double oldpos = position;
-			const double oldsol = solution;
-
-			const double newLimit = oldpos + delta;
-			do
-			{
-				advance();
-			} while (position < newLimit);
-
-			return std::tuple<double, double, double, double>(oldpos, oldsol, position, solution);
+			const std::uint64_t first = 1ULL + steps;
+			const std::uint64_t last = first + (gap > 1. ? static_cast<unsigned int>(gap) : 1U);
+			return integrate({startPoint, h, first, last, startPoint + last * h}, startValue, nextValue, l, E);
 		}
 
 		inline double getValue(unsigned int l, double E, double pos) const
 		{
 			return function(l, E, pos);
+		}
+
+	private:
+		struct Grid
+		{
+			double start, h;
+			std::uint64_t first, last;
+			double end;
+		};
+
+		inline Samples integrate(const Grid& grid, double startValue, double nextValue, unsigned int l, double E) const
+		{
+			const double h2 = grid.h * grid.h;
+
+			// The caller supplies u at both points. Transform both seeds to w.
+			const double w0 = startValue == 0. ? 0. : (1. - h2 / 12. * function(l, E, grid.start)) * startValue;
+			double funcVal = function(l, E, grid.start + grid.h);
+			double solution = nextValue;
+			double w = (1. - h2 / 12. * funcVal) * solution;
+			double dw = w - w0;
+
+			// Both samples belong to one sweep. Carry the first difference across them.
+			const auto advance = [&](double position)
+			{
+				dw += h2 * solution * funcVal;
+				w += dw;
+				funcVal = function(l, E, position);
+				solution = getU(w, funcVal, h2);
+			};
+
+			for (std::uint64_t i = 2; i <= grid.first; ++i)
+				advance(grid.start + i * grid.h);
+
+			const double firstValue = solution;
+			for (std::uint64_t i = grid.first + 1; i < grid.last; ++i)
+				advance(grid.start + i * grid.h);
+			advance(grid.end);
+
+			return {grid.start + grid.first * grid.h, firstValue, grid.end, solution};
 		}
 
 	protected:
